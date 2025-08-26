@@ -1,0 +1,38 @@
+{
+  "name": "@trip-sync/database",
+  "version": "1.0.0",
+  "description": "Database schema and Prisma client for Trip Sync v2",
+  "private": true,
+  "scripts": {
+    "generate": "prisma generate",
+    "push": "prisma db push",
+    "migrate": "prisma migrate dev",
+    "deploy": "prisma migrate deploy",
+    "studio": "prisma studio",
+    "seed": "tsx seed.ts",
+    "setup:rls": "tsx scripts/setup-rls.ts",
+    "test:rls": "tsx src/rls-test.ts",
+    "setup:storage-policies": "tsx scripts/setup-storage-policies.ts",
+    "test": "jest",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.22.0",
+    "@supabase/supabase-js": "^2.33.1"
+  },
+  "devDependencies": {
+    "prisma": "^5.22.0",
+    "tsx": "^4.11.0",
+    "typescript": "^5.8.3",
+    "@types/node": "^20.0.0",
+    "jest": "^29.7.0",
+    "@types/jest": "^29.5.0",
+    "ts-jest": "^29.1.0"
+  },
+  "exports": {
+    ".": {
+      "import": "./src/index.ts",
+      "require": "./src/index.ts"
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "name": "trip-sync-saas-v2",
+  "version": "1.0.0",
+  "description": "Trip Sync v2 Backend Services and Web Applications",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "packageManager": "pnpm@10.12.3",
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "type-check": "turbo run type-check",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "clean": "turbo run clean && rm -rf node_modules",
+    "db:generate": "pnpm --filter=@trip-sync/database run generate",
+    "db:push": "pnpm --filter=@trip-sync/database run push",
+    "db:migrate": "pnpm --filter=@trip-sync/database run migrate",
+    "db:studio": "pnpm --filter=@trip-sync/database run studio"
+  },
+  "devDependencies": {
+    "@typescript-eslint/eslint-plugin": "^8.0.0",
+    "@typescript-eslint/parser": "^8.0.0",
+    "eslint": "^9.28.0",
+    "prettier": "^3.3.3",
+    "turbo": "^2.2.0",
+    "typescript": "^5.8.3"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=10.0.0"
+  }
+}
