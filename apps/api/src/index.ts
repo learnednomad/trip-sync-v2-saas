@@ -13,6 +13,9 @@ import { trips } from '@/routes/trips'
 import { metrics } from '@/routes/metrics'
 import realtimeRoutes from '@/routes/realtime'
 import invitationRoutes from '@/routes/invitations'
+import flights from '@/routes/flights'
+import transportation from '@/routes/transportation'
+import accommodations from '@/routes/accommodations'
 import { tripRealtimeManager } from '@/utils/realtime'
 import { 
   securityHeaders, 
@@ -123,6 +126,9 @@ app.route('/api/v2/trips', trips)
 app.route('/api/v2/metrics', metrics)
 app.route('/api/v2/realtime', realtimeRoutes)
 app.route('/api/v2/invitations', invitationRoutes)
+app.route('/api/v2/flights', flights)
+app.route('/api/v2/transportation', transportation)
+app.route('/api/v2/accommodations', accommodations)
 
 // 404 handler
 app.notFound((c) => {

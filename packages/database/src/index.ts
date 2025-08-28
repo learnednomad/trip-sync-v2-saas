@@ -35,6 +35,10 @@ export type {
   Document,
   Session,
   SyncRecord,
+  ActivityFeed,
+  Flight,
+  Transportation,
+  Accommodation,
   UserStatus,
   TripStatus,
   ParticipantRole,
@@ -45,6 +49,11 @@ export type {
   NotificationType,
   DocumentType,
   SyncOperation,
+  FlightStatus,
+  TransportationType,
+  TransportationStatus,
+  AccommodationType,
+  AccommodationStatus,
   Prisma,
 } from '@prisma/client'
 

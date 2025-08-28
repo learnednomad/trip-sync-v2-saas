@@ -1,10 +1,11 @@
 import { createClient } from '@supabase/supabase-js'
 import { env } from './env'
 
-// Create Supabase client for server-side operations
+// Create Supabase client for server-side operations with anonymous key
+// This client is used for JWT token validation from client apps
 export const supabase = createClient(
   env.SUPABASE_URL,
-  env.SUPABASE_SERVICE_KEY,
+  env.SUPABASE_ANON_KEY, // Use anonymous key for JWT validation
   {
     auth: {
       autoRefreshToken: false,
@@ -52,12 +53,20 @@ export const createUserSupabaseClient = (accessToken: string) => {
 // Utility function to verify JWT token
 export async function verifySupabaseJWT(token: string) {
   try {
+    // Use the anonymous client for JWT token validation - this is the correct approach
     const { data: { user }, error } = await supabase.auth.getUser(token)
     
     if (error) {
+      console.log('❌ JWT verification failed:', error.message)
       throw new Error(`Token verification failed: ${error.message}`)
     }
     
+    if (!user) {
+      console.log('❌ JWT verification failed: No user returned')
+      return null
+    }
+    
+    console.log('✅ JWT verification successful for user:', user.id)
     return user
   } catch (error) {
     console.error('JWT verification error:', error)

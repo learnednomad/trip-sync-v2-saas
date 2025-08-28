@@ -229,12 +229,30 @@ export class TripService {
               currency: true,
             }
           },
+          flights: {
+            where: { deletedAt: null },
+            orderBy: { departureTime: 'asc' }
+          },
+          transportation: {
+            where: { deletedAt: null },
+            orderBy: [
+              { departureTime: 'asc' },
+              { createdAt: 'asc' }
+            ]
+          },
+          accommodations: {
+            where: { deletedAt: null },
+            orderBy: { checkInDate: 'asc' }
+          },
           _count: {
             select: {
               expenses: true,
               messages: true,
               documents: true,
               itineraryItems: true,
+              flights: true,
+              transportation: true,
+              accommodations: true,
             }
           }
         }

@@ -53,6 +53,7 @@ model User {
   syncRecords     SyncRecord[]
   documents       Document[]  @relation("DocumentUploader")
   invitationTokens InvitationToken[] @relation("InvitationTokenInviter")
+  activityFeedItems ActivityFeed[]
   
   // Metadata
   createdAt       DateTime   @default(now()) @map("created_at")
@@ -116,6 +117,10 @@ model Trip {
   messages        Message[]
   documents       Document[]
   invitationTokens InvitationToken[]
+  flights         Flight[]
+  transportation  Transportation[]
+  accommodations  Accommodation[]
+  activityFeedItems ActivityFeed[]
   
   // Metadata
   createdAt       DateTime  @default(now()) @map("created_at")
@@ -335,6 +340,31 @@ model Notification {
   @@map("notifications")
 }
 
+model ActivityFeed {
+  id              String    @id @default(uuid())
+  tripId          String    @map("trip_id")
+  userId          String    @map("user_id")
+  actionType      String    @map("action_type") // created, updated, joined, left, role_changed, deleted
+  actionTarget    String    @map("action_target") // trip, participant, itinerary, expense
+  description     String
+  
+  // Metadata (JSONB for additional context)
+  metadata        Json?     @db.JsonB
+  
+  // Relations
+  trip            Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  user            User      @relation(fields: [userId], references: [id])
+  
+  // Metadata
+  createdAt       DateTime  @default(now()) @map("created_at")
+  
+  @@index([tripId])
+  @@index([userId])
+  @@index([createdAt])
+  @@index([actionType])
+  @@map("activity_feed")
+}
+
 // ============================================
 // DOCUMENT MANAGEMENT
 // ============================================
@@ -365,6 +395,183 @@ model Document {
   @@index([uploadedBy])
   @@index([type])
   @@map("documents")
+}
+
+// ============================================
+// TRAVEL LOGISTICS
+// ============================================
+
+model Flight {
+  id              String    @id @default(uuid())
+  tripId          String    @map("trip_id")
+  
+  // Flight Details
+  airline         String?
+  flightNumber    String?   @map("flight_number")
+  confirmationNumber String? @map("confirmation_number")
+  
+  // Airports (IATA codes)
+  departureAirport String   @map("departure_airport") // e.g., "JFK"
+  arrivalAirport   String   @map("arrival_airport")   // e.g., "LAX"
+  
+  // Flight Times
+  departureTime   DateTime  @map("departure_time")
+  arrivalTime     DateTime  @map("arrival_time")
+  
+  // Terminal & Gate Info
+  departureTerminal String? @map("departure_terminal")
+  arrivalTerminal   String? @map("arrival_terminal")
+  departureGate     String? @map("departure_gate")
+  arrivalGate       String? @map("arrival_gate")
+  
+  // Passenger Details
+  seatNumber      String?   @map("seat_number")
+  ticketNumber    String?   @map("ticket_number")
+  
+  // Status & Documents
+  status          FlightStatus @default(SCHEDULED)
+  boardingPassUrl String?   @map("boarding_pass_url")
+  ticketUrl       String?   @map("ticket_url")
+  
+  // Cost
+  cost            Decimal?  @db.Decimal(10, 2)
+  currency        String?   @default("USD")
+  
+  // Additional Info (JSONB for flexibility)
+  additionalInfo  Json?     @map("additional_info") @db.JsonB
+  
+  // Relations
+  trip            Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  
+  // Metadata
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+  version         Int       @default(1)
+  
+  @@index([tripId])
+  @@index([departureTime])
+  @@index([status])
+  @@index([departureAirport, arrivalAirport])
+  @@map("flights")
+}
+
+model Transportation {
+  id              String    @id @default(uuid())
+  tripId          String    @map("trip_id")
+  
+  // Transport Details
+  type            TransportationType
+  provider        String?   // e.g., "Uber", "Enterprise Rent-A-Car"
+  serviceName     String?   @map("service_name")
+  confirmationNumber String? @map("confirmation_number")
+  
+  // Route
+  departureLocation String  @map("departure_location")
+  arrivalLocation   String  @map("arrival_location")
+  departureAddress  String? @map("departure_address")
+  arrivalAddress    String? @map("arrival_address")
+  
+  // Timing
+  departureTime   DateTime? @map("departure_time")
+  arrivalTime     DateTime? @map("arrival_time")
+  duration        Int?      // minutes
+  
+  // Cost
+  cost            Decimal?  @db.Decimal(10, 2)
+  currency        String?   @default("USD")
+  
+  // Status & Documents
+  status          TransportationStatus @default(BOOKED)
+  ticketUrl       String?   @map("ticket_url")
+  
+  // Vehicle/Driver Info (JSONB for flexibility)
+  vehicleInfo     Json?     @map("vehicle_info") @db.JsonB
+  driverInfo      Json?     @map("driver_info") @db.JsonB
+  
+  // Additional Details
+  notes           String?
+  
+  // Relations
+  trip            Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  
+  // Metadata
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+  version         Int       @default(1)
+  
+  @@index([tripId])
+  @@index([departureTime])
+  @@index([type])
+  @@index([status])
+  @@map("transportation")
+}
+
+model Accommodation {
+  id              String    @id @default(uuid())
+  tripId          String    @map("trip_id")
+  
+  // Accommodation Details
+  name            String
+  type            AccommodationType
+  confirmationNumber String? @map("confirmation_number")
+  
+  // Location
+  address         String?
+  city            String?
+  country         String?
+  locationLat     Float?    @map("location_lat")
+  locationLng     Float?    @map("location_lng")
+  
+  // Dates & Times
+  checkInDate     DateTime  @map("check_in_date")
+  checkOutDate    DateTime  @map("check_out_date")
+  checkInTime     String?   @default("15:00") @map("check_in_time")
+  checkOutTime    String?   @default("11:00") @map("check_out_time")
+  
+  // Room Details
+  roomType        String?   @map("room_type")
+  roomNumber      String?   @map("room_number")
+  guestCount      Int?      @default(1) @map("guest_count")
+  
+  // Cost
+  costPerNight    Decimal?  @map("cost_per_night") @db.Decimal(10, 2)
+  totalCost       Decimal?  @map("total_cost") @db.Decimal(10, 2)
+  currency        String?   @default("USD")
+  
+  // Contact & Booking
+  contactPhone    String?   @map("contact_phone")
+  contactEmail    String?   @map("contact_email")
+  bookingUrl      String?   @map("booking_url")
+  
+  // Status & Features
+  status          AccommodationStatus @default(BOOKED)
+  amenities       String[]  // Array of amenity strings
+  specialRequests String?   @map("special_requests")
+  
+  // Reviews & Policies
+  rating          Float?    // 0.0 to 5.0
+  cancellationPolicy String? @map("cancellation_policy")
+  
+  // Additional Info
+  notes           String?
+  
+  // Relations
+  trip            Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  
+  // Metadata
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+  version         Int       @default(1)
+  
+  @@index([tripId])
+  @@index([checkInDate, checkOutDate])
+  @@index([type])
+  @@index([status])
+  @@index([city, country])
+  @@map("accommodations")
 }
 
 // ============================================
@@ -485,4 +692,62 @@ enum SyncOperation {
   CREATE
   UPDATE
   DELETE
+}
+
+// ============================================
+// TRAVEL LOGISTICS ENUMS
+// ============================================
+
+enum FlightStatus {
+  SCHEDULED
+  DELAYED
+  CANCELLED
+  BOARDING
+  DEPARTED
+  ARRIVED
+  DIVERTED
+}
+
+enum TransportationType {
+  BUS
+  TRAIN
+  CAR_RENTAL
+  TAXI
+  RIDESHARE
+  METRO
+  FERRY
+  WALKING
+  CYCLING
+  OTHER
+}
+
+enum TransportationStatus {
+  BOOKED
+  CONFIRMED
+  IN_TRANSIT
+  COMPLETED
+  CANCELLED
+  REFUNDED
+}
+
+enum AccommodationType {
+  HOTEL
+  MOTEL
+  RESORT
+  AIRBNB
+  HOSTEL
+  GUESTHOUSE
+  APARTMENT
+  VILLA
+  CAMPING
+  OTHER
+}
+
+enum AccommodationStatus {
+  BOOKED
+  CONFIRMED
+  CHECKED_IN
+  CHECKED_OUT
+  CANCELLED
+  REFUNDED
 }
