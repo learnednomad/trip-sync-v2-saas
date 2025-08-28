@@ -135,7 +135,6 @@ export class AuthService {
       }
 
       // Create user profile in database using Supabase client directly
-      console.log('📝 Creating user profile in database for:', authData.user.id)
       
       const { data: userProfile, error: profileError } = await (await import('@/config/supabase')).supabaseAdmin
         .from('users')
@@ -158,13 +157,10 @@ export class AuthService {
         .single()
 
       if (profileError) {
-        console.error('❌ Failed to create user profile:', profileError)
         // Clean up auth user if profile creation fails
         await supabaseAdmin.auth.admin.deleteUser(authData.user.id)
         throw new Error(`Profile creation failed: ${profileError.message}`)
       }
-
-      console.log('✅ User profile created successfully:', userProfile.id)
 
       return {
         user: {
@@ -182,7 +178,6 @@ export class AuthService {
         requiresVerification: !authData.user.email_confirmed_at
       }
     } catch (error) {
-      console.error('Registration error:', error)
       throw error
     }
   }
@@ -232,7 +227,6 @@ export class AuthService {
         }
       }
     } catch (error) {
-      console.error('Login error:', error)
       throw error
     }
   }
@@ -260,7 +254,6 @@ export class AuthService {
         expiresIn: authData.session.expires_in
       }
     } catch (error) {
-      console.error('Token refresh error:', error)
       throw error
     }
   }
@@ -278,7 +271,6 @@ export class AuthService {
         message: 'Logged out successfully'
       }
     } catch (error) {
-      console.error('Logout error:', error)
       throw error
     }
   }
@@ -301,7 +293,6 @@ export class AuthService {
         message: 'Password reset email sent'
       }
     } catch (error) {
-      console.error('Password reset error:', error)
       throw error
     }
   }
@@ -315,11 +306,8 @@ export class AuthService {
       const { data: { user }, error } = await supabase.auth.getUser(token)
 
       if (error || !user) {
-        console.log('❌ JWT token validation failed:', error?.message || 'No user returned')
         return null
       }
-
-      console.log('✅ JWT token validated successfully for user:', user.id)
 
       // For auth middleware, we'll use the user data directly from JWT to avoid
       // database lookups that might fail due to RLS policies
@@ -341,7 +329,6 @@ export class AuthService {
         roles: ['USER'] // Default role, can be expanded later
       }
     } catch (error) {
-      console.error('Token verification error:', error)
       return null
     }
   }
@@ -368,7 +355,6 @@ export class AuthService {
         roles: ['USER']
       }
     } catch (error) {
-      console.error('Get user error:', error)
       return null
     }
   }
