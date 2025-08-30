@@ -1,0 +1,428 @@
+name: Backend CI - API & Database Quality Checks
+
+on:
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - 'trip-sync-saas-v2/**'
+      - '.github/workflows/backend-ci.yml'
+  push:
+    branches: [main, develop]
+    paths:
+      - 'trip-sync-saas-v2/**'
+      - '.github/workflows/backend-ci.yml'
+
+env:
+  NODE_VERSION: '18.x'
+  PNPM_VERSION: '8.15.0'
+  POSTGRES_VERSION: '15'
+
+defaults:
+  run:
+    working-directory: ./trip-sync-saas-v2
+
+jobs:
+  lint-and-typecheck:
+    name: 🔍 Lint & Type Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: 📦 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🏗 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: trip-sync-saas-v2/package-lock.json
+
+      - name: 📦 Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: 📦 Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: 🔍 Run ESLint
+        run: pnpm lint
+
+      - name: 🔍 Run TypeScript type checking
+        run: pnpm type-check
+
+      - name: 🏗 Build all packages
+        run: pnpm build
+
+  database-tests:
+    name: 🗄️ Database Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: tripsync_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tripsync_test
+      REDIS_URL: redis://localhost:6379
+
+    steps:
+      - name: 📦 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🏗 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: trip-sync-saas-v2/package-lock.json
+
+      - name: 📦 Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: 📦 Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: 🗄️ Generate Prisma client
+        run: pnpm db:generate
+
+      - name: 🗄️ Run database migrations
+        run: pnpm db:migrate
+
+      - name: 🗄️ Seed test database
+        run: pnpm db:seed
+
+      - name: 🧪 Run database tests
+        run: pnpm test:db
+
+      - name: 🧪 Run integration tests
+        run: pnpm test:integration
+
+  api-tests:
+    name: 🚀 API Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [database-tests]
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: tripsync_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tripsync_test
+      REDIS_URL: redis://localhost:6379
+      SUPABASE_URL: ${{ secrets.SUPABASE_TEST_URL }}
+      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_TEST_ANON_KEY }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_TEST_SERVICE_KEY }}
+      JWT_SECRET: test-jwt-secret-for-ci
+
+    steps:
+      - name: 📦 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🏗 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: trip-sync-saas-v2/package-lock.json
+
+      - name: 📦 Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: 📦 Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: 🗄️ Setup database
+        run: |
+          pnpm db:generate
+          pnpm db:migrate
+          pnpm db:seed
+
+      - name: 🚀 Start API server in background
+        run: |
+          pnpm --filter @trip-sync/api dev &
+          echo $! > api_server.pid
+          sleep 10  # Wait for server to start
+
+      - name: 🧪 Run API tests
+        run: pnpm test:api
+
+      - name: 🧪 Run E2E API tests
+        run: pnpm test:e2e:api
+
+      - name: 🛑 Stop API server
+        if: always()
+        run: |
+          if [ -f api_server.pid ]; then
+            kill $(cat api_server.pid) || true
+            rm api_server.pid
+          fi
+
+      - name: 📊 Upload test coverage
+        uses: codecov/codecov-action@v4
+        if: always()
+        with:
+          directory: ./trip-sync-saas-v2/coverage
+          flags: backend
+          name: trip-sync-backend-coverage
+          fail_ci_if_error: false
+
+  docker-build:
+    name: 🐳 Docker Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        service: [api, web, admin]
+
+    steps:
+      - name: 📦 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🐳 Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 🐳 Build Docker image for ${{ matrix.service }}
+        uses: docker/build-push-action@v5
+        with:
+          context: ./trip-sync-saas-v2
+          file: ./trip-sync-saas-v2/apps/${{ matrix.service }}/Dockerfile
+          push: false
+          tags: trip-sync-${{ matrix.service }}:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 🔍 Test Docker image
+        run: |
+          docker run --rm -d --name test-${{ matrix.service }} \
+            -p 3000:3000 \
+            -e NODE_ENV=test \
+            trip-sync-${{ matrix.service }}:test
+          
+          sleep 10
+          
+          # Test health endpoint
+          if curl -f http://localhost:3000/health; then
+            echo "✅ Health check passed for ${{ matrix.service }}"
+          else
+            echo "❌ Health check failed for ${{ matrix.service }}"
+            exit 1
+          fi
+          
+          docker stop test-${{ matrix.service }}
+
+  security-scan:
+    name: 🔒 Security Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: 📦 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🔒 Run npm audit
+        working-directory: ./trip-sync-saas-v2
+        run: |
+          npm audit --audit-level=high --production
+          
+      - name: 🔒 Check for hardcoded secrets
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./trip-sync-saas-v2
+          base: ${{ github.event.repository.default_branch }}
+          head: HEAD
+
+      - name: 🔒 Run Snyk security scan
+        uses: snyk/actions/node@master
+        continue-on-error: true
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --file=trip-sync-saas-v2/package.json --severity-threshold=high
+
+  performance-test:
+    name: ⚡ Performance Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    if: github.event_name == 'pull_request'
+    needs: [api-tests]
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: tripsync_perf
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/tripsync_perf
+      REDIS_URL: redis://localhost:6379
+
+    steps:
+      - name: 📦 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🏗 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 📦 Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: 📦 Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: 🗄️ Setup performance database
+        run: |
+          pnpm db:generate
+          pnpm db:migrate
+          pnpm db:seed:perf  # Seed with performance test data
+
+      - name: 🚀 Start API for performance testing
+        run: |
+          pnpm --filter @trip-sync/api start &
+          echo $! > perf_server.pid
+          sleep 15
+
+      - name: ⚡ Run performance tests with k6
+        run: |
+          # Install k6
+          curl -s https://api.github.com/repos/grafana/k6/releases/latest | \
+          grep "browser_download_url.*linux-amd64.tar.gz" | \
+          cut -d '"' -f 4 | \
+          xargs curl -L | tar xz --strip-components=1
+          
+          # Run performance tests
+          ./k6 run scripts/performance-tests.js --out json=results.json
+          
+      - name: 🛑 Stop performance server
+        if: always()
+        run: |
+          if [ -f perf_server.pid ]; then
+            kill $(cat perf_server.pid) || true
+            rm perf_server.pid
+          fi
+
+      - name: 📊 Upload performance results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-results
+          path: ./trip-sync-saas-v2/results.json
+
+  quality-gate:
+    name: ✅ Quality Gate
+    runs-on: ubuntu-latest
+    needs: [lint-and-typecheck, database-tests, api-tests, docker-build, security-scan]
+    if: always()
+
+    steps:
+      - name: ✅ Check all jobs passed
+        run: |
+          if [[ "${{ needs.lint-and-typecheck.result }}" != "success" ]] || \
+             [[ "${{ needs.database-tests.result }}" != "success" ]] || \
+             [[ "${{ needs.api-tests.result }}" != "success" ]] || \
+             [[ "${{ needs.docker-build.result }}" != "success" ]] || \
+             [[ "${{ needs.security-scan.result }}" != "success" ]]; then
+            echo "❌ Quality gate failed - one or more checks did not pass"
+            exit 1
+          fi
+          echo "✅ All backend quality checks passed!"
+
+  slack-notification:
+    name: 📱 Slack Notification
+    runs-on: ubuntu-latest
+    needs: [quality-gate]
+    if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
+
+    steps:
+      - name: 📱 Notify Slack
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ needs.quality-gate.result }}
+          channel: '#trip-sync-ci'
+          username: 'GitHub Actions'
+          icon_emoji: ':gear:'
+          title: 'Backend CI Pipeline'
+          text: |
+            *Repository:* ${{ github.repository }}
+            *Branch:* ${{ github.ref_name }}
+            *Event:* ${{ github.event_name }}
+            *Status:* ${{ needs.quality-gate.result }}
+            
+            *Database Tests:* ${{ needs.database-tests.result }}
+            *API Tests:* ${{ needs.api-tests.result }}
+            *Docker Build:* ${{ needs.docker-build.result }}
+            *Security Scan:* ${{ needs.security-scan.result }}
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}

@@ -1,0 +1,473 @@
+name: Backend Deployment - API & Services
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'trip-sync-saas-v2/**'
+      - '.github/workflows/backend-deploy.yml'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deployment environment'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+        - staging
+        - production
+      service:
+        description: 'Service to deploy'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+        - api
+        - web
+        - admin
+        - all
+      run_migrations:
+        description: 'Run database migrations'
+        required: false
+        default: true
+        type: boolean
+
+env:
+  NODE_VERSION: '18.x'
+  PNPM_VERSION: '8.15.0'
+
+defaults:
+  run:
+    working-directory: ./trip-sync-saas-v2
+
+jobs:
+  determine-environment:
+    name: 🎯 Determine Environment
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.env.outputs.environment }}
+      should_deploy_api: ${{ steps.services.outputs.should_deploy_api }}
+      should_deploy_web: ${{ steps.services.outputs.should_deploy_web }}
+      should_deploy_admin: ${{ steps.services.outputs.should_deploy_admin }}
+      run_migrations: ${{ steps.migrations.outputs.run_migrations }}
+
+    steps:
+      - name: 🎯 Set environment based on branch/input
+        id: env
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "environment=${{ github.event.inputs.environment }}" >> $GITHUB_OUTPUT
+          elif [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
+            echo "environment=production" >> $GITHUB_OUTPUT
+          elif [[ "${{ github.ref }}" == "refs/heads/develop" ]]; then
+            echo "environment=staging" >> $GITHUB_OUTPUT
+          else
+            echo "environment=staging" >> $GITHUB_OUTPUT
+          fi
+
+      - name: 🎯 Set service deployment flags
+        id: services
+        run: |
+          SERVICE="${{ github.event.inputs.service }}"
+          if [[ -z "$SERVICE" ]]; then
+            SERVICE="all"
+          fi
+          
+          if [[ "$SERVICE" == "all" ]] || [[ "$SERVICE" == "api" ]]; then
+            echo "should_deploy_api=true" >> $GITHUB_OUTPUT
+          else
+            echo "should_deploy_api=false" >> $GITHUB_OUTPUT
+          fi
+          
+          if [[ "$SERVICE" == "all" ]] || [[ "$SERVICE" == "web" ]]; then
+            echo "should_deploy_web=true" >> $GITHUB_OUTPUT
+          else
+            echo "should_deploy_web=false" >> $GITHUB_OUTPUT
+          fi
+          
+          if [[ "$SERVICE" == "all" ]] || [[ "$SERVICE" == "admin" ]]; then
+            echo "should_deploy_admin=true" >> $GITHUB_OUTPUT
+          else
+            echo "should_deploy_admin=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: 🗄️ Set migration flag
+        id: migrations
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "run_migrations=${{ github.event.inputs.run_migrations }}" >> $GITHUB_OUTPUT
+          else
+            echo "run_migrations=true" >> $GITHUB_OUTPUT
+          fi
+
+  build-and-test:
+    name: 🏗 Build & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [determine-environment]
+
+    steps:
+      - name: 📦 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🏗 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: trip-sync-saas-v2/package-lock.json
+
+      - name: 📦 Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: 📦 Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: 🏗 Build all packages
+        run: pnpm build
+
+      - name: 🧪 Run unit tests
+        run: pnpm test
+
+      - name: 📦 Cache build artifacts
+        uses: actions/cache@v4
+        with:
+          path: ./trip-sync-saas-v2/dist
+          key: build-${{ github.sha }}
+          restore-keys: build-
+
+  database-migration:
+    name: 🗄️ Database Migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [determine-environment, build-and-test]
+    if: needs.determine-environment.outputs.run_migrations == 'true'
+    environment: 
+      name: ${{ needs.determine-environment.outputs.environment }}
+
+    steps:
+      - name: 📦 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🏗 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 📦 Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: 📦 Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: 🗄️ Run database migrations
+        run: |
+          echo "🚀 Running migrations for ${{ needs.determine-environment.outputs.environment }}"
+          pnpm db:migrate:deploy
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      - name: 📊 Migration Success
+        run: |
+          echo "✅ Database migrations completed successfully"
+
+  deploy-api:
+    name: 🚀 Deploy API
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [determine-environment, build-and-test, database-migration]
+    if: |
+      always() && 
+      needs.determine-environment.outputs.should_deploy_api == 'true' &&
+      needs.build-and-test.result == 'success' &&
+      (needs.database-migration.result == 'success' || needs.database-migration.result == 'skipped')
+    environment: 
+      name: ${{ needs.determine-environment.outputs.environment }}
+      url: https://api-${{ needs.determine-environment.outputs.environment }}.trip-sync.com
+
+    steps:
+      - name: 📦 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🏗 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 📦 Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: 📦 Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: 🏗 Build API
+        run: pnpm --filter @trip-sync/api build
+
+      - name: 🚀 Deploy to Vercel
+        uses: amondnet/vercel-action@v25
+        with:
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
+          vercel-project-id: ${{ secrets.VERCEL_API_PROJECT_ID }}
+          working-directory: ./trip-sync-saas-v2/apps/api
+          vercel-args: ${{ needs.determine-environment.outputs.environment == 'production' && '--prod' || '--target preview' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+
+      - name: 🧪 Smoke test API deployment
+        run: |
+          ENV="${{ needs.determine-environment.outputs.environment }}"
+          if [[ "$ENV" == "production" ]]; then
+            API_URL="https://api.trip-sync.com"
+          else
+            API_URL="https://api-staging.trip-sync.com"
+          fi
+          
+          echo "🔍 Testing API at $API_URL"
+          
+          # Wait for deployment to be ready
+          sleep 30
+          
+          # Test health endpoint
+          if curl -f "$API_URL/health"; then
+            echo "✅ API deployment smoke test passed"
+          else
+            echo "❌ API deployment smoke test failed"
+            exit 1
+          fi
+
+  deploy-web:
+    name: 🌐 Deploy Web App
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [determine-environment, build-and-test]
+    if: |
+      always() && 
+      needs.determine-environment.outputs.should_deploy_web == 'true' &&
+      needs.build-and-test.result == 'success'
+    environment: 
+      name: ${{ needs.determine-environment.outputs.environment }}
+      url: https://${{ needs.determine-environment.outputs.environment == 'production' && 'www' || 'staging' }}.trip-sync.com
+
+    steps:
+      - name: 📦 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🏗 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 📦 Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: 📦 Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: 🏗 Build Web App
+        run: pnpm --filter @trip-sync/web build
+        env:
+          NEXT_PUBLIC_API_URL: ${{ secrets.NEXT_PUBLIC_API_URL }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+
+      - name: 🌐 Deploy to Vercel
+        uses: amondnet/vercel-action@v25
+        with:
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
+          vercel-project-id: ${{ secrets.VERCEL_WEB_PROJECT_ID }}
+          working-directory: ./trip-sync-saas-v2/apps/web
+          vercel-args: ${{ needs.determine-environment.outputs.environment == 'production' && '--prod' || '--target preview' }}
+
+  deploy-admin:
+    name: 🔧 Deploy Admin Dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [determine-environment, build-and-test, deploy-api]
+    if: |
+      always() && 
+      needs.determine-environment.outputs.should_deploy_admin == 'true' &&
+      needs.build-and-test.result == 'success' &&
+      (needs.deploy-api.result == 'success' || needs.deploy-api.result == 'skipped')
+    environment: 
+      name: ${{ needs.determine-environment.outputs.environment }}
+      url: https://admin-${{ needs.determine-environment.outputs.environment }}.trip-sync.com
+
+    steps:
+      - name: 📦 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🏗 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 📦 Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: 📦 Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: 🏗 Build Admin Dashboard
+        run: pnpm --filter @trip-sync/admin build
+        env:
+          NEXT_PUBLIC_API_URL: ${{ secrets.NEXT_PUBLIC_API_URL }}
+
+      - name: 🔧 Deploy to Vercel
+        uses: amondnet/vercel-action@v25
+        with:
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
+          vercel-project-id: ${{ secrets.VERCEL_ADMIN_PROJECT_ID }}
+          working-directory: ./trip-sync-saas-v2/apps/admin
+          vercel-args: ${{ needs.determine-environment.outputs.environment == 'production' && '--prod' || '--target preview' }}
+
+  post-deploy-tests:
+    name: 🧪 Post-Deploy Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [determine-environment, deploy-api, deploy-web, deploy-admin]
+    if: |
+      always() && 
+      (needs.deploy-api.result == 'success' || needs.deploy-web.result == 'success' || needs.deploy-admin.result == 'success')
+
+    steps:
+      - name: 📦 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🧪 Run post-deployment tests
+        run: |
+          ENV="${{ needs.determine-environment.outputs.environment }}"
+          
+          if [[ "$ENV" == "production" ]]; then
+            API_BASE="https://api.trip-sync.com"
+            WEB_BASE="https://www.trip-sync.com" 
+            ADMIN_BASE="https://admin.trip-sync.com"
+          else
+            API_BASE="https://api-staging.trip-sync.com"
+            WEB_BASE="https://staging.trip-sync.com"
+            ADMIN_BASE="https://admin-staging.trip-sync.com"
+          fi
+          
+          echo "🔍 Running post-deployment tests for $ENV environment"
+          
+          # Test API health if deployed
+          if [[ "${{ needs.deploy-api.result }}" == "success" ]]; then
+            if curl -f "$API_BASE/health"; then
+              echo "✅ API health check passed"
+            else
+              echo "❌ API health check failed"
+              exit 1
+            fi
+          fi
+          
+          # Test Web app if deployed
+          if [[ "${{ needs.deploy-web.result }}" == "success" ]]; then
+            if curl -f "$WEB_BASE"; then
+              echo "✅ Web app is accessible"
+            else
+              echo "❌ Web app is not accessible"
+              exit 1
+            fi
+          fi
+          
+          # Test Admin dashboard if deployed
+          if [[ "${{ needs.deploy-admin.result }}" == "success" ]]; then
+            if curl -f "$ADMIN_BASE"; then
+              echo "✅ Admin dashboard is accessible"
+            else
+              echo "❌ Admin dashboard is not accessible"
+              exit 1
+            fi
+          fi
+          
+          echo "✅ All post-deployment tests passed"
+
+  notification:
+    name: 📢 Deployment Notification
+    runs-on: ubuntu-latest
+    needs: [determine-environment, deploy-api, deploy-web, deploy-admin, post-deploy-tests]
+    if: always()
+
+    steps:
+      - name: 📊 Determine overall status
+        id: status
+        run: |
+          API_STATUS="${{ needs.deploy-api.result }}"
+          WEB_STATUS="${{ needs.deploy-web.result }}"
+          ADMIN_STATUS="${{ needs.deploy-admin.result }}"
+          
+          if [[ "$API_STATUS" == "success" ]] || [[ "$WEB_STATUS" == "success" ]] || [[ "$ADMIN_STATUS" == "success" ]]; then
+            echo "status=success" >> $GITHUB_OUTPUT
+            echo "message=✅ Backend deployment completed successfully" >> $GITHUB_OUTPUT
+          else
+            echo "status=failure" >> $GITHUB_OUTPUT
+            echo "message=❌ Backend deployment failed" >> $GITHUB_OUTPUT
+          fi
+
+      - name: 📱 Notify Slack
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ steps.status.outputs.status }}
+          channel: '#trip-sync-deployments'
+          username: 'Backend Deploy Bot'
+          icon_emoji: ':rocket:'
+          title: 'Trip Sync Backend Deployment'
+          text: |
+            ${{ steps.status.outputs.message }}
+            
+            *Environment:* ${{ needs.determine-environment.outputs.environment }}
+            *Branch:* ${{ github.ref_name }}
+            *Commit:* ${{ github.sha }}
+            
+            **Service Status:**
+            *API:* ${{ needs.deploy-api.result }}
+            *Web App:* ${{ needs.deploy-web.result }} 
+            *Admin Dashboard:* ${{ needs.deploy-admin.result }}
+            *Post-Deploy Tests:* ${{ needs.post-deploy-tests.result }}
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        if: env.SLACK_WEBHOOK_URL != ''
+
+      - name: 📝 Create deployment summary
+        run: |
+          echo "## 🚀 Backend Deployment Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Environment:** ${{ needs.determine-environment.outputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Branch:** ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Service Deployment Results" >> $GITHUB_STEP_SUMMARY
+          echo "- API Service: ${{ needs.deploy-api.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Web Application: ${{ needs.deploy-web.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Admin Dashboard: ${{ needs.deploy-admin.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Post-Deploy Tests: ${{ needs.post-deploy-tests.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          ENV="${{ needs.determine-environment.outputs.environment }}"
+          if [[ "$ENV" == "production" ]]; then
+            echo "### 🌐 Production URLs" >> $GITHUB_STEP_SUMMARY
+            echo "- API: https://api.trip-sync.com" >> $GITHUB_STEP_SUMMARY
+            echo "- Web App: https://www.trip-sync.com" >> $GITHUB_STEP_SUMMARY
+            echo "- Admin: https://admin.trip-sync.com" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "### 🧪 Staging URLs" >> $GITHUB_STEP_SUMMARY
+            echo "- API: https://api-staging.trip-sync.com" >> $GITHUB_STEP_SUMMARY
+            echo "- Web App: https://staging.trip-sync.com" >> $GITHUB_STEP_SUMMARY
+            echo "- Admin: https://admin-staging.trip-sync.com" >> $GITHUB_STEP_SUMMARY
+          fi
